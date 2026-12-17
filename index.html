@@ -610,10 +610,9 @@
             }
         }
 
-        function updateFamilyButtonLabel() {
-            const el = document.getElementById('family-btn-label');
-            if (!el) return;
-            el.textContent = memberName ? `${memberName} • ${familyCode}` : familyCode;
+        function setFirebaseStatusMessage(msg) {
+            const el = document.getElementById('firebase-diag-status');
+            if (el) el.textContent = msg;
         }
 
         function renderPatientHeader() {
@@ -674,93 +673,6 @@
             }
         }
 
-        async function initFirebaseSync() {
-            try {
-                const app = initializeApp(firebaseConfig);
-                auth = getAuth(app);
-                db = getFirestore(app);
-
-                const cred = await signInAnonymously(auth);
-                currentUser = cred.user || auth.currentUser;
-                if (currentUser) {
-                    subscribeToFamilyRoom(familyCode);
-                }
-
-                onAuthStateChanged(auth, (user) => {
-                    if (user && (!currentUser || currentUser.uid !== user.uid)) {
-                        currentUser = user;
-                        subscribeToFamilyRoom(familyCode);
-                    }
-                });
-            } catch (err) {
-                console.warn('Sincronización en la nube no disponible, usando modo local:', err);
-                updateSyncBadge('local', `Modo local • ${familyCode}`);
-            }
-        }
-
-        function subscribeToFamilyRoom(code) {
-            if (!db || !currentUser) return;
-            if (unsubMeds) unsubMeds();
-            if (unsubLogs) unsubLogs();
-            if (unsubMeta) unsubMeta();
-
-            updateSyncBadge('live', `En vivo • ${code}`);
-
-            const medsCol = collection(db, 'artifacts', appId, 'public', 'data', `meds_${code}`);
-            const logsCol = collection(db, 'artifacts', appId, 'public', 'data', `logs_${code}`);
-            const metaDoc = doc(db, 'artifacts', appId, 'public', 'data', `meta_${code}`, 'config');
-
-            unsubMeds = onSnapshot(medsCol, async (snap) => {
-                if (snap.empty && state.medications.length > 0) {
-                    for (const med of state.medications) {
-                        try {
-                            await setDoc(doc(db, 'artifacts', appId, 'public', 'data', `meds_${code}`, med.id), med);
-                        } catch (_) {}
-                    }
-                    return;
-                }
-                const list = [];
-                snap.forEach(d => list.push(d.data()));
-                if (list.length > 0) {
-                    state.medications = list;
-                    saveLocalState();
-                    renderAll();
-                }
-            }, (err) => {
-                console.error('Error escuchando medicamentos:', err);
-                updateSyncBadge('local', `Modo local • ${code}`);
-            });
-
-            unsubLogs = onSnapshot(logsCol, (snap) => {
-                const logsMap = {};
-                snap.forEach(d => {
-                    logsMap[d.id] = d.data();
-                });
-                state.logs = logsMap;
-                saveLocalState();
-                renderAll();
-            }, (err) => {
-                console.error('Error escuchando registros:', err);
-            });
-
-            unsubMeta = onSnapshot(metaDoc, async (snap) => {
-                if (snap.exists()) {
-                    const data = snap.data();
-                    if (data.settings) {
-                        state.settings = { ...state.settings, ...data.settings };
-                        saveLocalState();
-                        renderAll();
-                    }
-                } else {
-                    try {
-                        await setDoc(metaDoc, { settings: state.settings });
-                    } catch (_) {}
-                }
-            }, (err) => {
-                console.error('Error escuchando configuración:', err);
-            });
-        }
-
         async function syncSettingsToCloud() {
             saveLocalState();
             if (db && currentUser) {
@@ -816,6 +728,12 @@
             const todayPending = getDosesForDate(today).find(d => d.status === 'pending');
             if (todayPending) return todayPending;
             return getDosesForDate(PRESCRIPTION_START).find(d => d.status === 'pending') || null;
+        }
+
+        function updateFamilyButtonLabel() {
+            const labelEl = document.getElementById('family-btn-label');
+            if (!labelEl) return;
+            labelEl.textContent = memberName ? `${memberName} • ${familyCode}` : familyCode;
         }
 
         function updateClock() {
@@ -883,94 +801,20 @@
             const pct = total > 0 ? Math.round((taken / total) * 100) : 0;
 
             document.getElementById('progress-percent').textContent = `${pct}%`;
-            document.getElementById('progress-taken-count').textContent = taken;
+            document.getElementById('progress-taken-count').textContent = String(taken);
             document.getElementById('progress-total-count').textContent = `de ${total} tomas completadas`;
             document.getElementById('progress-bar').style.width = `${pct}%`;
-            document.getElementById('stat-taken').textContent = taken;
-            document.getElementById('stat-pending').textContent = pending;
-            document.getElementById('stat-skipped').textContent = skipped;
+            document.getElementById('stat-taken').textContent = String(taken);
+            document.getElementById('stat-pending').textContent = String(pending);
+            document.getElementById('stat-skipped').textContent = String(skipped);
         }
 
         function renderAgenda() {
             const container = document.getElementById('view-agenda');
             if (!container) return;
+
             const doses = getDosesForDate(selectedDate);
-
             if (doses.length === 0) {
-                container.innerHTML = `
-                    <div class="bg-white rounded-3xl p-10 text-center border border-slate-200">
-                        <div class="w-12 h-12 rounded-2xl bg-slate-100 text-slate-400 flex items-center justify-center mx-auto mb-3">
-                            <i data-lucide="calendar-off" class="w-6 h-6"></i>
-                        </div>
-                        <h3 class="text-base font-bold text-slate-700 mb-1">Sin tomas programadas</h3>
-                        <p class="text-xs text-slate-500">No hay medicamentos ni terapias asignadas para esta fecha.</p>
-                    </div>`;
-                return;
-            }
-
-            const now = new Date();
-            container.innerHTML = doses.map(d => {
-                const st = COLOR_STYLES[d.med.color] || COLOR_STYLES.teal;
-                const isOverdue = d.status === 'pending' && d.dt < now;
-
-                let statusBadge = `<span class="px-2.5 py-1 rounded-full text-xs font-semibold bg-amber-50 text-amber-700 border border-amber-200">Pendiente</span>`;
-                if (isOverdue) {
-                    statusBadge = `<span class="px-2.5 py-1 rounded-full text-xs font-semibold bg-orange-50 text-orange-700 border border-orange-200">Pendiente (atrasada)</span>`;
-                } else if (d.status === 'taken') {
-                    statusBadge = `<span class="px-2.5 py-1 rounded-full text-xs font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200">Tomada${d.by ? ` • ${d.by}` : ''}</span>`;
-                } else if (d.status === 'skipped') {
-                    statusBadge = `<span class="px-2.5 py-1 rounded-full text-xs font-semibold bg-rose-50 text-rose-700 border border-rose-200">Omitida${d.by ? ` • ${d.by}` : ''}</span>`;
-                }
-
-                return `
-                    <div class="bg-white rounded-2xl p-4 sm:p-5 border ${d.status === 'taken' ? 'border-emerald-200/80 bg-emerald-50/20' : 'border-slate-200'} shadow-sm flex flex-col sm:flex-row sm:items-center justify-between gap-4 transition">
-                        <div class="flex items-start sm:items-center gap-4">
-                            <div class="w-20 shrink-0 text-left sm:text-right">
-                                <div class="text-base font-extrabold text-slate-900 tabular-nums">${d.time}</div>
-                                <div class="text-[11px] font-medium text-slate-400 tabular-nums">${formatTime12h(d.time)}</div>
-                            </div>
-                            <div class="w-1 h-10 rounded-full ${st.dot} shrink-0 hidden sm:block"></div>
-                            <div>
-                                <div class="flex items-center gap-2 flex-wrap">
-                                    <h4 class="text-base font-bold text-slate-900 ${d.status === 'taken' ? 'line-through text-slate-500' : ''}">${d.med.name}</h4>
-                                    ${statusBadge}
-                                </div>
-                                <p class="text-xs font-semibold text-slate-600 mt-0.5 flex items-center gap-1.5">
-                                    <span class="inline-block w-2 h-2 rounded-full ${st.dot}"></span>
-                                    ${d.med.dose}
-                                </p>
-                                ${d.med.notes ? `<p class="text-xs text-slate-400 mt-0.5">${d.med.notes}</p>` : ''}
-                            </div>
-                        </div>
-
-                        <div class="flex items-center gap-2 self-end sm:self-center shrink-0">
-                            ${d.status !== 'taken' ? `
-                                <button onclick="setDoseStatus('${d.key}', 'taken')" class="px-3.5 py-2 rounded-xl text-xs font-bold bg-teal-600 hover:bg-teal-700 text-white shadow-sm transition flex items-center gap-1.5">
-                                    <i data-lucide="check" class="w-3.5 h-3.5"></i>
-                                    Tomada
-                                </button>
-                            ` : ''}
-                            ${d.status !== 'skipped' ? `
-                                <button onclick="setDoseStatus('${d.key}', 'skipped')" class="px-3 py-2 rounded-xl text-xs font-semibold bg-slate-100 hover:bg-slate-200 text-slate-700 transition">
-                                    Omitir
-                                </button>
-                            ` : ''}
-                            ${d.status !== 'pending' ? `
-                                <button onclick="setDoseStatus('${d.key}', null)" class="px-3 py-2 rounded-xl text-xs font-semibold bg-slate-100 hover:bg-slate-200 text-slate-600 transition" title="Deshacer">
-                                    Deshacer
-                                </button>
-                            ` : ''}
-                        </div>
-                    </div>
-                `;
-            }).join('');
-        }
-
-        function renderMedsList() {
-            const container = document.getElementById('view-meds');
-            if (!container) return;
-
-            if (state.medications.length === 0) {
                 container.innerHTML = `
                     <div class="bg-white rounded-3xl p-10 text-center border border-slate-200">
                         <p class="text-sm text-slate-500 mb-3">Aún no has agregado medicamentos o terapias.</p>
@@ -983,6 +827,58 @@
                 const st = COLOR_STYLES[med.color] || COLOR_STYLES.teal;
                 const endDate = addDays(med.startDate, (med.durationDays || 1) - 1);
                 const timesBadges = (med.times || []).map(t => `<span class="px-2.5 py-1 rounded-lg text-xs font-bold tabular-nums ${st.pill}">${t}</span>`).join('');
+
+                return `
+                    <div class="bg-white rounded-2xl p-5 border border-slate-200 shadow-sm flex flex-col justify-between gap-4">
+                        <div>
+                            <div class="flex items-start justify-between gap-2">
+                                <div>
+                                    <span class="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-bold border ${st.badge} mb-2">
+                                        <span class="w-1.5 h-1.5 rounded-full ${st.dot}"></span>
+                                        ${med.durationDays} ${med.durationDays === 1 ? 'día' : 'días'} (${med.startDate} al ${endDate})
+                                    </span>
+                                    <h4 class="text-base font-bold text-slate-900">${med.name}</h4>
+                                    <p class="text-xs font-semibold text-slate-600 mt-0.5">${med.dose}</p>
+                                </div>
+                                <div class="flex items-center gap-1">
+                                    <button onclick="openMedModal('${med.id}')" class="p-2 rounded-xl hover:bg-slate-100 text-slate-500 transition" title="Editar">
+                                        <i data-lucide="pencil" class="w-4 h-4"></i>
+                                    </button>
+                                    <button onclick="confirmDeleteMed('${med.id}')" class="p-2 rounded-xl hover:bg-rose-50 text-rose-500 transition" title="Eliminar">
+                                        <i data-lucide="trash-2" class="w-4 h-4"></i>
+                                    </button>
+                                </div>
+                            </div>
+
+                            ${med.notes ? `<p class="text-xs text-slate-500 mt-2">${med.notes}</p>` : ''}
+
+                            <div class="mt-3">
+                                <div class="text-[11px] font-bold text-slate-400 uppercase tracking-wider mb-1.5">Horarios diarios</div>
+                                <div class="flex flex-wrap gap-1.5">${timesBadges}</div>
+                            </div>
+                        </div>
+                    </div>
+                `;
+            }).join('') + `</div>`;
+        }
+
+        function renderMedsList() {
+            const container = document.getElementById('view-meds');
+            if (!container) return;
+
+            if (!state.medications || state.medications.length === 0) {
+                container.innerHTML = `
+                    <div class="bg-white rounded-3xl p-10 text-center border border-slate-200">
+                        <p class="text-sm text-slate-500 mb-3">No hay medicamentos o terapias configurados.</p>
+                        <button onclick="openMedModal()" class="px-4 py-2 rounded-xl bg-teal-600 text-white text-xs font-bold">Agregar medicamento o terapia</button>
+                    </div>`;
+                return;
+            }
+
+            container.innerHTML = `<div class="grid grid-cols-1 md:grid-cols-2 gap-4">` + state.medications.map(med => {
+                const st = COLOR_STYLES[med.color] || COLOR_STYLES.teal;
+                const endDate = addDays(med.startDate, (med.durationDays || 1) - 1);
+                const timesBadges = (med.times || []).map(t => `<span class="px-2.5 py-1 rounded-lg text-xs font-bold tabular-nums ${st.pill}">${formatTime12h(t)}</span>`).join('');
 
                 return `
                     <div class="bg-white rounded-2xl p-5 border border-slate-200 shadow-sm flex flex-col justify-between gap-4">
@@ -1213,17 +1109,19 @@
         }
 
         async function confirmDeleteMed(medId) {
+            const med = state.medications.find(m => m.id === medId);
+            if (!med) return;
             state.medications = state.medications.filter(m => m.id !== medId);
             if (db && currentUser) {
                 try {
                     await deleteDoc(doc(db, 'artifacts', appId, 'public', 'data', `meds_${familyCode}`, medId));
                 } catch (err) {
-                    console.error('Error eliminando de Firestore:', err);
+                    console.error('Error eliminando medicamento en Firestore:', err);
                 }
             }
             saveLocalState();
             renderAll();
-            showToast('Elemento eliminado del plan.', 'amber');
+            showToast(`"${med.name}" eliminado.`, 'amber');
         }
 
         async function resetToPrescription() {
@@ -1231,21 +1129,18 @@
             state.logs = {};
             saveLocalState();
             if (db && currentUser) {
-                for (const med of state.medications) {
-                    try {
+                try {
+                    for (const med of state.medications) {
                         await setDoc(doc(db, 'artifacts', appId, 'public', 'data', `meds_${familyCode}`, med.id), med);
-                    } catch (_) {}
+                    }
+                } catch (err) {
+                    console.error('Error restaurando fórmula en Firestore:', err);
                 }
             }
-            selectedDate = PRESCRIPTION_START;
-            document.getElementById('selected-date-input').value = selectedDate;
             renderAll();
-            showToast('Fórmula e indicación de hielo restauradas.', 'teal');
+            showToast('Fórmula original restaurada.', 'teal');
         }
 
-        // ============================================================
-        // ALARMAS SONORAS CON REPETICIÓN Y VOLUMEN
-        // ============================================================
         function getAudioContext() {
             if (!audioCtx) {
                 const AudioContextClass = window.AudioContext || window.webkitAudioContext;
@@ -1260,31 +1155,104 @@
         }
 
         function playAlarmChime() {
-            if (!state.settings.alarmEnabled) return;
+            if (state.settings.alarmEnabled === false) return;
             const ctx = getAudioContext();
             if (!ctx) return;
 
-            const vol = Math.min(1.0, Math.max(0.1, Number(state.settings.alarmVolume ?? 1.0)));
+            const vol = Math.min(1, Math.max(0.1, state.settings.alarmVolume ?? 1.0));
+            const tone = state.settings.alarmTone || 'chime';
             const now = ctx.currentTime;
-            const freqs = state.settings.alarmTone === 'urgent'
-                ? [880, 1174.66, 880, 1174.66, 1318.5]
-                : [587.33, 783.99, 987.77, 1174.66];
 
-            freqs.forEach((f, idx) => {
+            const freqs = tone === 'urgent' ? [880, 1174.66, 880, 1174.66] : [587.33, 783.99, 987.77];
+            freqs.forEach((freq, idx) => {
                 const osc = ctx.createOscillator();
                 const gain = ctx.createGain();
-                osc.type = state.settings.alarmTone === 'urgent' ? 'sawtooth' : 'triangle';
-                osc.frequency.setValueAtTime(f, now + idx * 0.18);
+                osc.type = tone === 'urgent' ? 'square' : 'triangle';
+                osc.frequency.setValueAtTime(freq, now + idx * 0.16);
 
-                gain.gain.setValueAtTime(0.001, now + idx * 0.18);
-                gain.gain.exponentialRampToValueAtTime(0.35 * vol, now + idx * 0.18 + 0.03);
-                gain.gain.exponentialRampToValueAtTime(0.001, now + idx * 0.18 + 0.17);
+                gain.gain.setValueAtTime(0.001, now + idx * 0.16);
+                gain.gain.exponentialRampToValueAtTime(0.35 * vol, now + idx * 0.16 + 0.03);
+                gain.gain.exponentialRampToValueAtTime(0.001, now + idx * 0.16 + 0.28);
 
                 osc.connect(gain);
                 gain.connect(ctx.destination);
+                osc.start(now + idx * 0.16);
+                osc.stop(now + idx * 0.16 + 0.3);
+            });
+        }
 
-                osc.start(now + idx * 0.18);
-                osc.stop(now + idx * 0.18 + 0.18);
+        async function initFirebaseSync() {
+            try {
+                updateSyncBadge('local', `Conectando • ${familyCode}`);
+                setFirebaseStatusMessage('Iniciando sesión anónima en Firebase...');
+
+                const app = initializeApp(firebaseConfig);
+                auth = getAuth(app);
+                db = getFirestore(app);
+
+                const cred = await signInAnonymously(auth);
+                currentUser = cred.user || auth.currentUser;
+                if (currentUser) {
+                    setFirebaseStatusMessage(`Autenticado (UID: ${currentUser.uid.slice(0, 8)}...). Conectando a sala ${familyCode}...`);
+                    subscribeToFamilyRoom(familyCode);
+                }
+
+                onAuthStateChanged(auth, (user) => {
+                    if (user && (!currentUser || currentUser.uid !== user.uid)) {
+                        currentUser = user;
+                        subscribeToFamilyRoom(familyCode);
+                    }
+                });
+            } catch (err) {
+                const code = err && err.code ? err.code : 'error';
+                const msg = err && err.message ? err.message : String(err);
+                console.warn('Sincronización en la nube no disponible, usando modo local:', err);
+                updateSyncBadge('local', `Modo local • ${familyCode}`);
+                setFirebaseStatusMessage(`Error Auth (${code}): ${msg}. Revisa que "Anónimo" esté habilitado en Firebase Authentication.`);
+            }
+        }
+
+        async function retryFirebaseConnection() {
+            setFirebaseStatusMessage('Reintentando conexión con Firebase...');
+            await initFirebaseSync();
+        }
+
+        function subscribeToFamilyRoom(code) {
+            if (!db || !currentUser) return;
+            if (unsubMeds) unsubMeds();
+            if (unsubLogs) unsubLogs();
+            if (unsubMeta) unsubMeta();
+
+            updateSyncBadge('live', `En vivo • ${code}`);
+            setFirebaseStatusMessage(`Conectado en vivo a la sala ${code}.`);
+
+            const medsCol = collection(db, 'artifacts', appId, 'public', 'data', `meds_${code}`);
+            const logsCol = collection(db, 'artifacts', appId, 'public', 'data', `logs_${code}`);
+            const metaDoc = doc(db, 'artifacts', appId, 'public', 'data', `meta_${code}`, 'config');
+
+            unsubMeds = onSnapshot(medsCol, async (snap) => {
+                if (snap.empty && state.medications.length > 0) {
+                    for (const med of state.medications) {
+                        try {
+                            await setDoc(doc(db, 'artifacts', appId, 'public', 'data', `meds_${code}`, med.id), med);
+                        } catch (writeErr) {
+                            console.error('Error escribiendo medicamento inicial:', writeErr);
+                            setFirebaseStatusMessage(`Error escritura Firestore: ${writeErr.code || writeErr.message}`);
+                        }
+                    }
+                    return;
+                }
+                const list = [];
+                snap.forEach(d => list.push(d.data()));
+                if (list.length > 0) {
+                    state.medications = list;
+                    saveLocalState();
+                    renderAll();
+                }
+            }, (err) => {
+                console.error('Error escuchando medicamentos:', err);
+                updateSyncBadge('local', `Modo local • ${code}`);
+                setFirebaseStatusMessage(`Error Firestore (${err.code || 'lectura'}): ${err.message}. Revisa las Reglas de Firestore.`);
             });
         }
 
@@ -1606,6 +1574,7 @@
         window.saveNewPin = saveNewPin;
         window.lockApp = lockApp;
         window.verifyPin = verifyPin;
+        window.retryFirebaseConnection = retryFirebaseConnection;
         window.requestNotificationPermission = requestNotificationPermission;
         window.openAlarmSettingsModal = openAlarmSettingsModal;
         window.closeAlarmSettingsModal = closeAlarmSettingsModal;
