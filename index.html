@@ -680,9 +680,14 @@
                 auth = getAuth(app);
                 db = getFirestore(app);
 
-                await signInAnonymously(auth);
+                const cred = await signInAnonymously(auth);
+                currentUser = cred.user || auth.currentUser;
+                if (currentUser) {
+                    subscribeToFamilyRoom(familyCode);
+                }
+
                 onAuthStateChanged(auth, (user) => {
-                    if (user) {
+                    if (user && (!currentUser || currentUser.uid !== user.uid)) {
                         currentUser = user;
                         subscribeToFamilyRoom(familyCode);
                     }
