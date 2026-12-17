@@ -817,49 +817,59 @@
             if (doses.length === 0) {
                 container.innerHTML = `
                     <div class="bg-white rounded-3xl p-10 text-center border border-slate-200">
-                        <p class="text-sm text-slate-500 mb-3">Aún no has agregado medicamentos o terapias.</p>
-                        <button onclick="openMedModal()" class="px-4 py-2 rounded-xl bg-teal-600 text-white text-xs font-bold">Agregar primero</button>
+                        <p class="text-sm text-slate-500 mb-3">No hay tomas o terapias programadas para esta fecha.</p>
+                        <button onclick="openMedModal()" class="px-4 py-2 rounded-xl bg-teal-600 text-white text-xs font-bold">Agregar medicamento o terapia</button>
                     </div>`;
                 return;
             }
 
-            container.innerHTML = `<div class="grid grid-cols-1 md:grid-cols-2 gap-4">` + state.medications.map(med => {
-                const st = COLOR_STYLES[med.color] || COLOR_STYLES.teal;
-                const endDate = addDays(med.startDate, (med.durationDays || 1) - 1);
-                const timesBadges = (med.times || []).map(t => `<span class="px-2.5 py-1 rounded-lg text-xs font-bold tabular-nums ${st.pill}">${t}</span>`).join('');
+            const now = new Date();
+            container.innerHTML = doses.map(d => {
+                const st = COLOR_STYLES[d.med.color] || COLOR_STYLES.teal;
+                const isOverdue = d.status === 'pending' && d.dt < now;
+                let statusBadge = `<span class="px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-amber-50 text-amber-700 border border-amber-200">Pendiente</span>`;
+                if (isOverdue) {
+                    statusBadge = `<span class="px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-orange-50 text-orange-700 border border-orange-200">Pendiente (atrasada)</span>`;
+                } else if (d.status === 'taken') {
+                    statusBadge = `<span class="px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200">Tomada${d.by ? ` • ${d.by}` : ''}</span>`;
+                } else if (d.status === 'skipped') {
+                    statusBadge = `<span class="px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-rose-50 text-rose-700 border border-rose-200">Omitida${d.by ? ` • ${d.by}` : ''}</span>`;
+                }
+
+                const nextStatusTaken = d.status === 'taken' ? null : 'taken';
+                const nextStatusSkipped = d.status === 'skipped' ? null : 'skipped';
 
                 return `
-                    <div class="bg-white rounded-2xl p-5 border border-slate-200 shadow-sm flex flex-col justify-between gap-4">
-                        <div>
-                            <div class="flex items-start justify-between gap-2">
-                                <div>
-                                    <span class="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-bold border ${st.badge} mb-2">
-                                        <span class="w-1.5 h-1.5 rounded-full ${st.dot}"></span>
-                                        ${med.durationDays} ${med.durationDays === 1 ? 'día' : 'días'} (${med.startDate} al ${endDate})
-                                    </span>
-                                    <h4 class="text-base font-bold text-slate-900">${med.name}</h4>
-                                    <p class="text-xs font-semibold text-slate-600 mt-0.5">${med.dose}</p>
-                                </div>
-                                <div class="flex items-center gap-1">
-                                    <button onclick="openMedModal('${med.id}')" class="p-2 rounded-xl hover:bg-slate-100 text-slate-500 transition" title="Editar">
-                                        <i data-lucide="pencil" class="w-4 h-4"></i>
-                                    </button>
-                                    <button onclick="confirmDeleteMed('${med.id}')" class="p-2 rounded-xl hover:bg-rose-50 text-rose-500 transition" title="Eliminar">
-                                        <i data-lucide="trash-2" class="w-4 h-4"></i>
-                                    </button>
-                                </div>
+                    <div class="bg-white rounded-2xl p-4 sm:p-5 border border-slate-200 shadow-sm flex flex-wrap items-center justify-between gap-4">
+                        <div class="flex items-start sm:items-center gap-4">
+                            <div class="text-left sm:w-24 shrink-0">
+                                <div class="text-base font-extrabold text-slate-900 tabular-nums">${d.time}</div>
+                                <div class="text-[11px] text-slate-400 tabular-nums">${formatTime12h(d.time)}</div>
                             </div>
-
-                            ${med.notes ? `<p class="text-xs text-slate-500 mt-2">${med.notes}</p>` : ''}
-
-                            <div class="mt-3">
-                                <div class="text-[11px] font-bold text-slate-400 uppercase tracking-wider mb-1.5">Horarios diarios</div>
-                                <div class="flex flex-wrap gap-1.5">${timesBadges}</div>
+                            <div class="w-1 self-stretch rounded-full ${st.dot}"></div>
+                            <div>
+                                <div class="flex items-center gap-2 flex-wrap">
+                                    <h4 class="text-base font-bold text-slate-900">${d.med.name}</h4>
+                                    ${statusBadge}
+                                </div>
+                                <p class="text-xs font-semibold text-slate-600 mt-0.5">${d.med.dose}</p>
+                                ${d.med.notes ? `<p class="text-xs text-slate-400 mt-0.5">${d.med.notes}</p>` : ''}
                             </div>
+                        </div>
+                        <div class="flex items-center gap-2 ml-auto">
+                            <button onclick="setDoseStatus('${d.key}', ${nextStatusTaken ? `'${nextStatusTaken}'` : 'null'})"
+                                class="px-3.5 py-2 rounded-xl text-xs font-bold transition flex items-center gap-1.5 ${d.status === 'taken' ? 'bg-emerald-600 text-white shadow-sm' : 'bg-teal-600 hover:bg-teal-700 text-white'}">
+                                <i data-lucide="check" class="w-3.5 h-3.5"></i>
+                                ${d.status === 'taken' ? 'Tomada' : 'Marcar tomada'}
+                            </button>
+                            <button onclick="setDoseStatus('${d.key}', ${nextStatusSkipped ? `'${nextStatusSkipped}'` : 'null'})"
+                                class="px-3 py-2 rounded-xl text-xs font-semibold border transition ${d.status === 'skipped' ? 'bg-rose-100 text-rose-800 border-rose-200' : 'bg-slate-50 hover:bg-slate-100 text-slate-600 border-slate-200'}">
+                                ${d.status === 'skipped' ? 'Omitida' : 'Omitir'}
+                            </button>
                         </div>
                     </div>
                 `;
-            }).join('') + `</div>`;
+            }).join('');
         }
 
         function renderMedsList() {
@@ -1254,6 +1264,32 @@
                 updateSyncBadge('local', `Modo local • ${code}`);
                 setFirebaseStatusMessage(`Error Firestore (${err.code || 'lectura'}): ${err.message}. Revisa las Reglas de Firestore.`);
             });
+
+            unsubLogs = onSnapshot(logsCol, (snap) => {
+                const cloudLogs = {};
+                snap.forEach(d => {
+                    cloudLogs[d.id] = d.data();
+                });
+                state.logs = cloudLogs;
+                saveLocalState();
+                renderAll();
+            }, (err) => {
+                console.error('Error escuchando logs:', err);
+                setFirebaseStatusMessage(`Error leyendo tomas (${err.code || 'firestore'}): ${err.message}`);
+            });
+
+            unsubMeta = onSnapshot(metaDoc, (snap) => {
+                if (snap.exists()) {
+                    const data = snap.data();
+                    if (data && data.settings) {
+                        state.settings = { ...state.settings, ...data.settings };
+                        saveLocalState();
+                        renderAll();
+                    }
+                }
+            }, (err) => {
+                console.error('Error escuchando configuración:', err);
+            });
         }
 
         function startAlarmLoop() {
@@ -1261,12 +1297,8 @@
             playAlarmChime();
             if (state.settings.alarmRepeat !== false) {
                 alarmRepeatInterval = setInterval(() => {
-                    if (activeAlarmPayload) {
-                        playAlarmChime();
-                    } else {
-                        stopAlarmLoop();
-                    }
-                }, 3500);
+                    playAlarmChime();
+                }, 4000);
             }
         }
 
@@ -1278,37 +1310,29 @@
         }
 
         function checkScheduledAlarms(now) {
+            if (activeAlarmPayload) return;
             const hh = String(now.getHours()).padStart(2, '0');
             const mm = String(now.getMinutes()).padStart(2, '0');
             const currentHHMM = `${hh}:${mm}`;
-            const todayISO = getTodayISO();
+            const todayStr = getTodayISO();
+            const doses = getDosesForDate(todayStr);
 
-            if (now.getSeconds() === 0) {
-                const todayDoses = getDosesForDate(todayISO);
-                for (const d of todayDoses) {
-                    if (d.status === 'pending' && d.time === currentHHMM) {
-                        if (!activeAlarmPayload || activeAlarmPayload.key !== d.key) {
-                            openAlarmModal(d);
-                            sendBrowserNotification(`MiBotiquín: ${d.med.name}`, `${d.med.dose} (${formatTime12h(d.time)})`);
-                            break;
-                        }
-                    }
-                }
+            for (const d of doses) {
+                if (d.status !== 'pending') continue;
+                if (d.time !== currentHHMM) continue;
+                if (now.getSeconds() > 5) continue;
+
+                const snoozedUntil = snoozedDoses[d.key] || 0;
+                if (Date.now() < snoozedUntil) continue;
+
+                const alarmFiredKey = `alarm_fired_${d.key}_${currentHHMM}`;
+                if (sessionStorage.getItem(alarmFiredKey)) continue;
+                sessionStorage.setItem(alarmFiredKey, '1');
+
+                openAlarmModal(d);
+                sendBrowserNotification(`MiBotiquín: ${d.med.name}`, `${d.med.dose} (${formatTime12h(d.time)})`);
+                break;
             }
-
-            Object.entries(snoozedDoses).forEach(([key, snoozeTimeMs]) => {
-                if (now.getTime() >= snoozeTimeMs) {
-                    delete snoozedDoses[key];
-                    const [dtStr, medId, timeStr] = key.split('__');
-                    const med = state.medications.find(m => m.id === medId);
-                    const logEntry = state.logs[key];
-                    const st = logEntry ? (typeof logEntry === 'string' ? logEntry : logEntry.status) : 'pending';
-                    if (med && st === 'pending') {
-                        openAlarmModal({ key, dateStr: dtStr, time: timeStr, med });
-                        sendBrowserNotification(`Recordatorio: ${med.name}`, `${med.dose} (Pospuesta)`);
-                    }
-                }
-            });
         }
 
         function openAlarmModal(doseObj) {
